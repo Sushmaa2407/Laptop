@@ -11,6 +11,14 @@ select = ["E", "F", "W", "I", "B", "UP", "S", "ASYNC", "SIM"]
 "backend/scripts/**" = ["S101", "S106"]
 # "bearer" is a label, not a secret.
 "backend/app/api/schemas.py" = ["S105"]
+# Reviewed: URLs come from our own config, commands are argument lists (no shell).
+"agent/src/shield_agent/client.py" = ["S310"]
+"agent/src/shield_agent/response.py" = ["S603"]
+"agent/src/shield_agent/sensor/capture.py" = ["S101", "S607"]
+"backend/app/detection/explain.py" = ["S310", "E501"]
+"backend/app/detection/drift.py" = ["E501"]
+"ml/scripts/**" = ["E501"]
+"scripts/**" = ["E501", "S310"]
 
 [lint.isort]
 known-first-party = ["app", "shield_common", "shield_agent"]

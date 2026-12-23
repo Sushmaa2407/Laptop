@@ -53,7 +53,7 @@ cyclonedx-python-lib==11.12.0
     # via pip-audit
 defusedxml==0.7.1
     # via py-serializable
-dnspython==2.9.0
+dnspython==2.9.2
     # via
     #   -r requirements.txt
     #   email-validator
@@ -63,6 +63,10 @@ fastapi==0.143.0
     # via -r requirements.txt
 filelock==4.0.12
     # via cachecontrol
+flatbuffers==25.12.19
+    # via
+    #   -r requirements.txt
+    #   onnxruntime
 greenlet==3.5.6
     # via -r requirements.txt
 h11==0.16.0
@@ -101,7 +105,13 @@ mdurl==0.1.2
     # via markdown-it-py
 msgpack==1.2.3
     # via cachecontrol
-opentelemetry-api==1.45.1
+numpy==2.5.4
+    # via
+    #   -r requirements.txt
+    #   onnxruntime
+onnxruntime==1.31.0
+    # via -r requirements.txt
+opentelemetry-api==1.46.2
     # via
     #   -r requirements.txt
     #   fastapi
@@ -109,6 +119,8 @@ packageurl-python==0.17.6
     # via cyclonedx-python-lib
 packaging==26.3
     # via
+    #   -r requirements.txt
+    #   onnxruntime
     #   pip-audit
     #   pip-requirements-parser
     #   pytest
@@ -122,6 +134,10 @@ platformdirs==4.12.4
     # via pip-audit
 pluggy==1.6.0
     # via pytest
+protobuf==7.36.2
+    # via
+    #   -r requirements.txt
+    #   onnxruntime
 py-serializable==2.1.0
     # via cyclonedx-python-lib
 pycparser==3.1
