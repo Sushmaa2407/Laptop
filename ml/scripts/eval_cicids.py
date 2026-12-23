@@ -60,14 +60,27 @@ AUTH_PORTS = {21, 22, 23, 25, 110, 143, 445, 1433, 3306, 3389, 5432, 5900}
 FP_PERCENT = 3.0  # share of normal training flows allowed above the alert line (same as the deployed model)
 
 
+WANTED_COLUMNS = {col for col, _ in FEATURE_MAP.values()} | {
+    "Label", "Source IP", "Destination IP", "Destination Port", "Timestamp", "Protocol"}
+
+
 def read_day(path: Path) -> pd.DataFrame:
-    df = pd.read_csv(path, encoding="latin-1", low_memory=False)
+    """Reads only the columns we use (the files have about 85), which keeps memory use low on a small laptop."""
+    header = pd.read_csv(path, nrows=0, encoding="latin-1")
+    use = [c for c in header.columns if c.strip() in WANTED_COLUMNS]
+    df = pd.read_csv(path, usecols=use, encoding="latin-1", low_memory=False)
     df.columns = [c.strip() for c in df.columns]
     return df
 
 
-def to_features(df: pd.DataFrame) -> pd.DataFrame:
-    """Dataset columns -> our feature columns, plus Label and (when present) the columns the rules need."""
+def to_features(df: pd.DataFrame, victims: set[str] | None = None) -> pd.DataFrame:
+    """Dataset columns -> our feature columns, plus Label and (when present) the columns the rules need.
+
+    With `victims`, only flows whose destination is one of those addresses are kept, before any counting. That is
+    what a sensor installed on that machine would see, which is how the live system is deployed.
+    """
+    if victims and "Destination IP" in df.columns:
+        df = df[df["Destination IP"].isin(victims)]
     out = pd.DataFrame(index=df.index)
     for name, (col, div) in FEATURE_MAP.items():
         out[name] = pd.to_numeric(df[col], errors="coerce") / div
@@ -87,6 +100,7 @@ def to_features(df: pd.DataFrame) -> pd.DataFrame:
         login = (proto == 6) & dport.isin(AUTH_PORTS) & (out["fwd_packets"] >= 3) & (out["bwd_packets"] >= 3) & (out["duration_s"] <= 15)
         out["login_attempts_min"] = login.astype(int).groupby([src, dport, minute]).transform("sum")
         out["_login"] = login
+        out["src_ip"] = src
     else:
         out["uniq_dst_ports_60s"] = 0.0
         out["uniq_dst_ips_60s"] = 0.0
@@ -98,11 +112,32 @@ def to_features(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def rule_masks(df: pd.DataFrame) -> dict[str, pd.Series]:
+    return {
+        "port scan": df["uniq_dst_ports_60s"] >= SCAN_PORTS,
+        "host sweep": df["uniq_dst_ips_60s"] >= SWEEP_HOSTS,
+        "password guessing": df["_login"] & (df["login_attempts_min"] >= BRUTE_PER_MINUTE),
+    }
+
+
 def rule_flags(df: pd.DataFrame) -> pd.Series:
-    scan = df["uniq_dst_ports_60s"] >= SCAN_PORTS
-    sweep = df["uniq_dst_ips_60s"] >= SWEEP_HOSTS
-    brute = df["_login"] & (df["login_attempts_min"] >= BRUTE_PER_MINUTE)
-    return scan | sweep | brute
+    masks = rule_masks(df)
+    return masks["port scan"] | masks["host sweep"] | masks["password guessing"]
+
+
+def most_attacked_destination(files: list[Path]) -> str:
+    """The destination address that receives the most attack flows (used for --victim-ip auto)."""
+    counts: pd.Series = pd.Series(dtype="int64")
+    for path in files:
+        header = pd.read_csv(path, nrows=0, encoding="latin-1")
+        use = [c for c in header.columns if c.strip() in ("Label", "Destination IP")]
+        d = pd.read_csv(path, usecols=use, encoding="latin-1", low_memory=False)
+        d.columns = [c.strip() for c in d.columns]
+        attack = d[d["Label"].astype(str).str.strip().str.upper() != "BENIGN"]
+        counts = counts.add(attack["Destination IP"].value_counts(), fill_value=0)
+    if counts.empty:
+        raise SystemExit("No attack flows found, cannot choose a victim address.")
+    return str(counts.idxmax())
 
 
 def cap_per_label(df: pd.DataFrame, per_label: int, seed: int) -> pd.DataFrame:
@@ -114,14 +149,25 @@ def calibrated_threshold(model: IsolationForest, x_train: np.ndarray) -> float:
     return float(np.percentile(model.decision_function(x_train), FP_PERCENT))
 
 
-def evaluate(data_dir: Path, train_day: str, max_train: int, per_label: int, seed: int = 42) -> dict:
+def _rate(flags: np.ndarray, selection: np.ndarray) -> float:
+    """Share of the selected flows that are flagged; nan when nothing is selected."""
+    return float(flags[selection].mean()) if selection.any() else float("nan")
+
+
+def evaluate(data_dir: Path, train_day: str, max_train: int, per_label: int, seed: int = 42,
+             victim_ip: str | None = None) -> dict:
     files = sorted(data_dir.glob("*.csv"))
     if not files:
         raise SystemExit(f"No CSV files found in {data_dir}")
+    victims = None
+    if victim_ip:
+        chosen = most_attacked_destination(files) if victim_ip == "auto" else victim_ip
+        victims = {chosen}
+        print(f"endpoint view: only flows toward {chosen}", file=sys.stderr)
     frames = {}
     for path in files:
         print(f"reading {path.name} ...", file=sys.stderr)
-        frames[path.name] = to_features(read_day(path))
+        frames[path.name] = to_features(read_day(path), victims)
 
     train_files = [n for n in frames if n.lower().startswith(train_day.lower())]
     if not train_files:
@@ -130,6 +176,10 @@ def evaluate(data_dir: Path, train_day: str, max_train: int, per_label: int, see
     train = train[train["label"].str.upper() == "BENIGN"]
     if len(train) > max_train:
         train = train.sample(max_train, random_state=seed)
+    if len(train) < 200:
+        where = f" toward {', '.join(sorted(victims))}" if victims else ""
+        raise SystemExit(f"Only {len(train)} normal training flows{where} in {', '.join(train_files)}; need at least 200. "
+                         "Try another --victim-ip or the network-wide view.")
     test = pd.concat([f for n, f in frames.items() if n not in train_files])
     test = cap_per_label(test, per_label, seed)
     has_hosts = bool(train["has_hosts"].iloc[0]) if len(train) else False
@@ -143,32 +193,45 @@ def evaluate(data_dir: Path, train_day: str, max_train: int, per_label: int, see
     anomaly = -model.decision_function(x_test)  # higher = more unusual
     flagged = model.decision_function(x_test) < threshold
     ruled = rule_flags(test).to_numpy() if has_hosts else np.zeros(len(test), dtype=bool)
+    masks = {k: v.to_numpy() for k, v in rule_masks(test).items()} if has_hosts else {}
     labels = test["label"].to_numpy()
     benign = np.char.upper(labels.astype(str)) == "BENIGN"
 
     rows = []
     for label in sorted(set(labels[~benign])):
         sel = labels == label
-        auc = roc_auc_score(np.r_[np.zeros(benign.sum()), np.ones(sel.sum())], np.r_[anomaly[benign], anomaly[sel]])
+        auc = (roc_auc_score(np.r_[np.zeros(benign.sum()), np.ones(sel.sum())], np.r_[anomaly[benign], anomaly[sel]])
+               if benign.any() else float("nan"))
         rows.append({
             "label": label, "flows": int(sel.sum()),
             "model": float(flagged[sel].mean()), "rules": float(ruled[sel].mean()),
             "either": float((flagged | ruled)[sel].mean()), "auc": float(auc),
         })
+    per_rule = {name: _rate(m, benign) for name, m in masks.items()}
+    # which source addresses cause most of the rule false alarms on normal traffic (a diagnostic)
+    top_sources: list[tuple[str, int]] = []
+    if has_hosts and "src_ip" in test.columns and benign.any():
+        flagged_benign = test[benign & ruled]
+        top_sources = [(str(ip), int(n)) for ip, n in flagged_benign["src_ip"].value_counts().head(5).items()]
     return {
+        "victims": sorted(victims) if victims else None, "per_rule_fpr": per_rule, "top_rule_sources": top_sources,
         "mode": "full (host features and rules)" if has_hosts else "flow-only (no IP or timestamp columns)",
         "train_flows": int(len(train)), "train_files": train_files, "benign_test": int(benign.sum()),
-        "fpr_model": float(flagged[benign].mean()), "fpr_rules": float(ruled[benign].mean()),
-        "fpr_either": float((flagged | ruled)[benign].mean()), "rows": rows,
+        "fpr_model": _rate(flagged, benign), "fpr_rules": _rate(ruled, benign),
+        "fpr_either": _rate(flagged | ruled, benign), "rows": rows,
     }
 
 
 def render(res: dict) -> str:
-    pct = lambda v: f"{v:.1%}"  # noqa: E731
+    pct = lambda v: "n/a" if v != v else f"{v:.1%}"  # noqa: E731
     lines = [
         "# Evaluation on CIC-IDS2017 (offline, indicative)",
         "",
         f"Generated on {date.today().isoformat()} by `ml/scripts/eval_cicids.py`. Mode: **{res['mode']}**.",
+        "",
+        (f"**Endpoint view:** only flows toward {', '.join(res['victims'])} were used, which is what a sensor installed on that "
+         "machine would see. Training and testing use the same view." if res["victims"] else
+         "**Network-wide view:** every flow in the files was used, as if one sensor watched the whole network."),
         "",
         f"The model was trained on {res['train_flows']:,} normal flows from {', '.join(res['train_files'])}, "
         f"with the same settings as the deployed model (log scale, 200 trees, alert line so that about {FP_PERCENT:.0f}% of "
@@ -180,9 +243,12 @@ def render(res: dict) -> str:
         "|---|---:|---:|---:|---:|---:|",
     ]
     for r in res["rows"]:
-        lines.append(f"| {r['label']} | {r['flows']:,} | {pct(r['model'])} | {pct(r['rules'])} | {pct(r['either'])} | {r['auc']:.3f} |")
+        lines.append(f"| {r['label']} | {r['flows']:,} | {pct(r['model'])} | {pct(r['rules'])} | {pct(r['either'])} | {"n/a" if r['auc'] != r['auc'] else format(r['auc'], '.3f')} |")
     lines += [
         f"| **Normal traffic (false alarms)** | {res['benign_test']:,} | {pct(res['fpr_model'])} | {pct(res['fpr_rules'])} | {pct(res['fpr_either'])} | |",
+        "",
+        ("Rule false alarms on normal traffic, by rule: " + ", ".join(f"{k} {pct(v)}" for k, v in res["per_rule_fpr"].items()) + "."
+         if res["per_rule_fpr"] else ""),
         "",
         "AUC is the chance that the model scores a random attack flow as more unusual than a random normal flow "
         "(0.5 = guessing, 1.0 = perfect). It does not depend on the alert line.",
@@ -210,13 +276,16 @@ def main() -> None:
     ap.add_argument("--train-day", default="Monday", help="file name prefix of the all-normal day used for training")
     ap.add_argument("--max-train", type=int, default=300_000, help="most normal flows used for training")
     ap.add_argument("--per-label", type=int, default=50_000, help="most test flows kept per label (saves memory)")
+    ap.add_argument("--victim-ip", help="endpoint view: use only flows toward this address, or 'auto' for the most attacked one")
     args = ap.parse_args()
 
-    res = evaluate(args.data, args.train_day, args.max_train, args.per_label)
+    res = evaluate(args.data, args.train_day, args.max_train, args.per_label, victim_ip=args.victim_ip)
     report = render(res)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(report)
     print(report)
+    if res["top_rule_sources"]:
+        print("Sources behind most rule false alarms on normal traffic (address, flows):", res["top_rule_sources"], file=sys.stderr)
     print(f"Report written to {args.out}", file=sys.stderr)
 
 

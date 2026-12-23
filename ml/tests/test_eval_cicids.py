@@ -41,6 +41,9 @@ def data_dir(tmp_path):
         for m in range(0, 60, 5):
             for s in range(6):
                 monday += flows(rng, 12, f"192.168.10.{10 + s}", f"10.1.1.{s + 1}", 0, f"{8 + h}:{m:02d}", "BENIGN", "web")
+    for h in range(3):  # normal clients of the server that is attacked on Friday
+        for m in range(0, 60, 5):
+            monday += flows(rng, 12, f"192.168.10.{20 + h}", "192.168.10.50", 0, f"{8 + h}:{m:02d}", "BENIGN", "web")
     friday = []
     for m in range(0, 60, 10):
         for s in range(6):
@@ -63,6 +66,12 @@ def test_evaluation_runs_and_finds_the_obvious_attacks(data_dir):
     assert res["fpr_either"] < 0.15
 
 
+def test_too_few_training_flows_gives_a_clear_message(data_dir):
+    with pytest.raises(SystemExit) as err:
+        ev.evaluate(data_dir, "Monday", 50_000, 10_000, victim_ip="1.2.3.4")
+    assert "Only 0 normal training flows" in str(err.value)
+
+
 def test_report_is_written_with_the_caveats(data_dir):
     text = ev.render(ev.evaluate(data_dir, "Monday", 50_000, 10_000))
     assert "| PortScan |" in text and "indicative" in text and "tumbling window" in text
@@ -75,3 +84,10 @@ def test_flow_only_mode_when_ip_columns_are_missing(data_dir):
         d.to_csv(p, index=False)
     res = ev.evaluate(data_dir, "Monday", 50_000, 10_000)
     assert res["mode"].startswith("flow-only") and res["fpr_rules"] == 0.0
+
+
+def test_endpoint_view_and_rule_breakdown(data_dir):
+    res = ev.evaluate(data_dir, "Monday", 50_000, 10_000, victim_ip="auto")
+    assert res["victims"] == ["192.168.10.50"]  # the address that receives the attack flows
+    assert set(res["per_rule_fpr"]) == {"port scan", "host sweep", "password guessing"}
+    assert "Endpoint view" in ev.render(res)
