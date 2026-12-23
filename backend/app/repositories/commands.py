@@ -28,8 +28,9 @@ def add_command(
     ip: str,
     ttl_minutes: int | None,
 ) -> AgentCommand:
-    cmd = AgentCommand(tenant_id=tenant_id, agent_id=agent_id, alert_id=alert_id, type=type, ip=ip,
-                       ttl_minutes=ttl_minutes)
+    cmd = AgentCommand(
+        tenant_id=tenant_id, agent_id=agent_id, alert_id=alert_id, type=type, ip=ip, ttl_minutes=ttl_minutes
+    )
     session.add(cmd)
     return cmd
 

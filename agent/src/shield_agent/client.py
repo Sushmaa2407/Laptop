@@ -55,7 +55,9 @@ class ShieldClient:
 
     # ---- endpoints
     def enroll(self, code: str, platform: str, version: str) -> dict:
-        return self._request("POST", "/agent/enroll", {"code": code, "platform": platform, "version": version}, auth=False)
+        return self._request(
+            "POST", "/agent/enroll", {"code": code, "platform": platform, "version": version}, auth=False
+        )
 
     def heartbeat(self, payload: dict) -> None:
         self._request("POST", "/agent/heartbeat", payload)

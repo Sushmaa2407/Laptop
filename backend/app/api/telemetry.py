@@ -34,11 +34,11 @@ async def telemetry(body: TelemetryBatch, agent: CurrentAgent = Depends(get_curr
 
 
 @router.get("/commands", response_model=list[Command], response_model_exclude_none=True)
-async def pending_commands(agent: CurrentAgent = Depends(get_current_agent), session: AsyncSession = Depends(get_session)):
+async def pending_commands(
+    agent: CurrentAgent = Depends(get_current_agent), session: AsyncSession = Depends(get_session)
+):
     rows = await commands_repo.list_pending(session, agent.tenant_id, agent.agent_id)
-    return [
-        Command(command_id=r.id, type=r.type, ip=str(r.ip).split("/")[0], ttl_minutes=r.ttl_minutes) for r in rows
-    ]
+    return [Command(command_id=r.id, type=r.type, ip=str(r.ip).split("/")[0], ttl_minutes=r.ttl_minutes) for r in rows]
 
 
 @router.post("/commands/{command_id}/ack", status_code=204)

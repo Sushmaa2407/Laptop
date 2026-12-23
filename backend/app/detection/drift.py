@@ -78,8 +78,12 @@ async def compute(r, tenant_id, agent_id, now: float | None = None) -> float:
         return float(cached)
     current_bucket = int((now if now is not None else time.time()) // BUCKET_S)
     recent = await _histogram(r, tenant_id, agent_id, range(current_bucket - RECENT_BUCKETS + 1, current_bucket + 1))
-    baseline = await _histogram(r, tenant_id, agent_id,
-                                range(current_bucket - RECENT_BUCKETS - BASELINE_BUCKETS + 1, current_bucket - RECENT_BUCKETS + 1))
+    baseline = await _histogram(
+        r,
+        tenant_id,
+        agent_id,
+        range(current_bucket - RECENT_BUCKETS - BASELINE_BUCKETS + 1, current_bucket - RECENT_BUCKETS + 1),
+    )
     value = 0.0
     if sum(recent) >= MIN_RECENT and sum(baseline) >= MIN_BASELINE:
         value = round(js_divergence(recent, baseline), 3)

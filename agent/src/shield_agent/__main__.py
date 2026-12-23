@@ -32,7 +32,9 @@ def main(argv: list[str] | None = None) -> int:
     rec.add_argument("--interface", help="interface name, or 'all' to capture everywhere (default: from config)")
 
     args = ap.parse_args(argv)
-    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(asctime)s %(name)s %(message)s")
+    logging.basicConfig(
+        level=logging.DEBUG if args.verbose else logging.INFO, format="%(asctime)s %(name)s %(message)s"
+    )
 
     if args.cmd == "enroll":
         client = ShieldClient(args.server, ca_cert=args.ca_cert)

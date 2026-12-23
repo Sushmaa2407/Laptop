@@ -54,7 +54,9 @@ def test_js_divergence_basics():
     same = [5, 3, 2, 0, 0, 0, 0, 0, 0, 0]
     assert drift.js_divergence(same, same) == 0.0
     assert drift.js_divergence([1] + [0] * 9, [0] * 9 + [1]) == pytest.approx(1.0)
-    assert drift.js_divergence([1, 2] + [0] * 8, [2, 1] + [0] * 8) == drift.js_divergence([2, 1] + [0] * 8, [1, 2] + [0] * 8)
+    assert drift.js_divergence([1, 2] + [0] * 8, [2, 1] + [0] * 8) == drift.js_divergence(
+        [2, 1] + [0] * 8, [1, 2] + [0] * 8
+    )
     assert drift.js_divergence([0] * 10, same) == 0.0
 
 

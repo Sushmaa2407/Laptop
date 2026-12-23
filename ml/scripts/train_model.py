@@ -26,9 +26,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
-from shield_common.features import FLOW_FEATURE_NAMES, HOST_FEATURE_NAMES
 from skl2onnx import to_onnx
 from sklearn.ensemble import IsolationForest
+
+from shield_common.features import FLOW_FEATURE_NAMES, HOST_FEATURE_NAMES
 
 FEATURES = tuple(FLOW_FEATURE_NAMES) + tuple(HOST_FEATURE_NAMES)
 MODEL_VERSION = "iforest-v1"

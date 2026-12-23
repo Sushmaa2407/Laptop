@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import uuid
 
+from app.detection.rules import BEACONING, RuleHit
+from app.detection.temporal import TemporalResult
 from shield_common.schemas import (
     AnomalyEvidence,
     Evidence,
@@ -19,9 +21,6 @@ from shield_common.schemas import (
     RuleEvidence,
     TemporalEvidence,
 )
-
-from app.detection.rules import BEACONING, RuleHit
-from app.detection.temporal import TemporalResult
 
 SEVERITY_POLICY_VERSION = 1
 ANOMALY_ONLY_MIN_SCORE = 0.9  # with ~3% of normal flows over 0.5, alert on anomaly alone only when it is clear-cut
@@ -79,12 +78,18 @@ def build_evidence(
             start_ts=flow["start_ts"],
             duration_s=flow["duration_s"],
         ),
-        rule=RuleEvidence(hit=hit is not None, list_name=hit.category if hit else None,
-                          matched="heuristic" if hit else None),
-        anomaly=AnomalyEvidence(score=round(score, 4), threshold=threshold, is_anomalous=anomalous,
-                                model_version=model_version),
-        temporal=TemporalEvidence(events_seen=temporal.events if temporal else 0, periodicity_score=temporal.score if temporal else 0.0,
-                                  baseline_drift=min(1.0, max(0.0, drift)), is_periodic=temporal.is_periodic if temporal else False),
+        rule=RuleEvidence(
+            hit=hit is not None, list_name=hit.category if hit else None, matched="heuristic" if hit else None
+        ),
+        anomaly=AnomalyEvidence(
+            score=round(score, 4), threshold=threshold, is_anomalous=anomalous, model_version=model_version
+        ),
+        temporal=TemporalEvidence(
+            events_seen=temporal.events if temporal else 0,
+            periodicity_score=temporal.score if temporal else 0.0,
+            baseline_drift=min(1.0, max(0.0, drift)),
+            is_periodic=temporal.is_periodic if temporal else False,
+        ),
         key_features=[KeyFeature(name=n, value=float(flow[n])) for n in KEY_FEATURES]
         + [KeyFeature(name=n, value=float(v)) for n, v in (extras or {}).items()],
         conflicts=conflicts,

@@ -22,9 +22,7 @@ async def get_alert(session: AsyncSession, tenant_id: uuid.UUID, alert_id: uuid.
     return result.scalar_one_or_none()
 
 
-async def decide(
-    session: AsyncSession, tenant_id: uuid.UUID, alert: Alert, *, status: str, user_id: uuid.UUID
-) -> None:
+async def decide(session: AsyncSession, tenant_id: uuid.UUID, alert: Alert, *, status: str, user_id: uuid.UUID) -> None:
     alert.status = status
     alert.decided_by = user_id
     alert.decided_at = func.now()

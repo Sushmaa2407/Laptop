@@ -7,6 +7,7 @@ Environment: DATABASE_URL, REDIS_URL (as the API), SHIELD_MODEL_PATH, SHIELD_MOD
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import ipaddress
 import json
 import logging
@@ -18,9 +19,8 @@ from collections import Counter
 from redis.exceptions import RedisError, ResponseError
 
 from app.db.session import get_sessionmaker
-from app.detection import queue
+from app.detection import drift, queue, temporal
 from app.detection.evidence import ANOMALY_ONLY_MIN_SCORE, build_evidence, decide_severity
-from app.detection import drift, temporal
 from app.detection.rules import BEACONING, BRUTE_FORCE, SYN_FLOOD, RuleHit, check_flow, is_half_open, is_login_attempt
 from app.detection.scorer import OnnxScorer
 from app.repositories import detection as detection_repo
@@ -49,7 +49,9 @@ def _extras(hit, half_open: int, attempts: int) -> dict[str, float]:
     return {}
 
 
-async def _beacons(r, tenant_id, agent_id, flows: list[dict], allow_nets: list) -> list[tuple[int, temporal.TemporalResult]]:
+async def _beacons(
+    r, tenant_id, agent_id, flows: list[dict], allow_nets: list
+) -> list[tuple[int, temporal.TemporalResult]]:
     """Record when each (source, destination, port) was contacted and look for a regular rhythm.
 
     Returns (index of the newest flow in this batch, result) for every key that now looks periodic.
@@ -81,13 +83,43 @@ async def _beacons(r, tenant_id, agent_id, flows: list[dict], allow_nets: list) 
     return found
 
 
-def _add_alert(session, tenant_id, agent_id, scorer, flow, score, hit, severity, dedupe_key, extras, temporal_result=None,
-               drift_value=0.0):
+def _add_alert(
+    session,
+    tenant_id,
+    agent_id,
+    scorer,
+    flow,
+    score,
+    hit,
+    severity,
+    dedupe_key,
+    extras,
+    temporal_result=None,
+    drift_value=0.0,
+):
     alert_id = uuid.uuid4()
-    evidence = build_evidence(alert_id=alert_id, flow=flow, hit=hit, score=score, threshold=scorer.threshold,
-                              model_version=scorer.model_version, severity=severity, extras=extras, temporal=temporal_result, drift=drift_value)
-    detection_repo.add_alert(session, tenant_id, alert_id=alert_id, agent_id=agent_id, flow_id=uuid.UUID(flow["flow_id"]),
-                             severity=severity, dedupe_key=dedupe_key, evidence=evidence.model_dump(mode="json"))
+    evidence = build_evidence(
+        alert_id=alert_id,
+        flow=flow,
+        hit=hit,
+        score=score,
+        threshold=scorer.threshold,
+        model_version=scorer.model_version,
+        severity=severity,
+        extras=extras,
+        temporal=temporal_result,
+        drift=drift_value,
+    )
+    detection_repo.add_alert(
+        session,
+        tenant_id,
+        alert_id=alert_id,
+        agent_id=agent_id,
+        flow_id=uuid.UUID(flow["flow_id"]),
+        severity=severity,
+        dedupe_key=dedupe_key,
+        evidence=evidence.model_dump(mode="json"),
+    )
     return alert_id
 
 
@@ -127,11 +159,16 @@ async def process_batch(r, scorer: OnnxScorer, payload: dict) -> int:
             row["flow_id"] = uuid.UUID(row["flow_id"])
         await detection_repo.insert_flows(session, tenant_id, agent_id, rows)
 
-        allow_nets = [ipaddress.ip_network(c, strict=False) for c in await detection_repo.allowlist_cidrs(session, tenant_id)]
+        allow_nets = [
+            ipaddress.ip_network(c, strict=False) for c in await detection_repo.allowlist_cidrs(session, tenant_id)
+        ]
         new_alert_ids: list[uuid.UUID] = []
         # Strongest flows first, so the alert for a source shows its most telling flow (e.g. the highest port count).
-        order = sorted(range(len(flows)), key=lambda i: (flows[i]["uniq_dst_ports_60s"], flows[i]["uniq_dst_ips_60s"],
-                                                         scores[i]), reverse=True)
+        order = sorted(
+            range(len(flows)),
+            key=lambda i: (flows[i]["uniq_dst_ports_60s"], flows[i]["uniq_dst_ips_60s"], scores[i]),
+            reverse=True,
+        )
         for i in order:
             flow, score = flows[i], scores[i]
             src = flow["src_ip"]
@@ -148,8 +185,20 @@ async def process_batch(r, scorer: OnnxScorer, payload: dict) -> int:
             claimed = await r.set(f"shield:dedupe:{tenant_id}:{agent_id}:{dedupe_key}", "1", ex=DEDUPE_SECONDS, nx=True)
             if not claimed:
                 continue
-            alert_id = _add_alert(session, tenant_id, agent_id, scorer, flow, score, hit, severity, dedupe_key,
-                                  _extras(hit, half_open.get(src, 0), attempts.get((src, flow["dst_port"]), 0)), None, drift_value)
+            alert_id = _add_alert(
+                session,
+                tenant_id,
+                agent_id,
+                scorer,
+                flow,
+                score,
+                hit,
+                severity,
+                dedupe_key,
+                _extras(hit, half_open.get(src, 0), attempts.get((src, flow["dst_port"]), 0)),
+                None,
+                drift_value,
+            )
             new_alert_ids.append(alert_id)
             created += 1
 
@@ -159,18 +208,35 @@ async def process_batch(r, scorer: OnnxScorer, payload: dict) -> int:
             hit = RuleHit(BEACONING, False)
             severity = decide_severity(hit, score >= scorer.threshold)
             dedupe_key = f"{flow['src_ip']}>{flow['dst_ip']}:{flow['dst_port']}"
-            if not await r.set(f"shield:dedupe:{tenant_id}:{agent_id}:beacon:{dedupe_key}", "1",
-                               ex=BEACON_DEDUPE_SECONDS, nx=True):
+            if not await r.set(
+                f"shield:dedupe:{tenant_id}:{agent_id}:beacon:{dedupe_key}", "1", ex=BEACON_DEDUPE_SECONDS, nx=True
+            ):
                 continue
-            alert_id = _add_alert(session, tenant_id, agent_id, scorer, flow, score, hit, severity, dedupe_key,
-                                  {"beacon_period_s": result.period_s, "beacon_events": result.events}, result, drift_value)
+            alert_id = _add_alert(
+                session,
+                tenant_id,
+                agent_id,
+                scorer,
+                flow,
+                score,
+                hit,
+                severity,
+                dedupe_key,
+                {"beacon_period_s": result.period_s, "beacon_events": result.events},
+                result,
+                drift_value,
+            )
             new_alert_ids.append(alert_id)
             created += 1
         await session.commit()
 
     for alert_id in new_alert_ids:  # queue for the LLM explainer (Batch 3)
-        await r.xadd(queue.ALERT_STREAM, {"tenant_id": str(tenant_id), "alert_id": str(alert_id)},
-                     maxlen=10_000, approximate=True)
+        await r.xadd(
+            queue.ALERT_STREAM,
+            {"tenant_id": str(tenant_id), "alert_id": str(alert_id)},
+            maxlen=10_000,
+            approximate=True,
+        )
         log.info("alert %s created", alert_id)
     return created
 
@@ -207,10 +273,8 @@ async def run(stop: asyncio.Event | None = None) -> None:
             await _step(r, scorer, consumer)
         except ResponseError as exc:  # e.g. the stream or group vanished (Redis was reset): recreate and go on
             log.warning("redis stream problem (%s); recreating group", exc)
-            try:
+            with contextlib.suppress(ResponseError):
                 await r.xgroup_create(queue.FLOW_STREAM, queue.FLOW_GROUP, id="0", mkstream=True)
-            except ResponseError:
-                pass
         except (RedisError, OSError) as exc:  # timeouts, dropped connections, restarts: wait and retry
             log.warning("redis problem (%s); retrying", exc)
             await asyncio.sleep(2)
@@ -219,8 +283,9 @@ async def run(stop: asyncio.Event | None = None) -> None:
 async def _step(r, scorer: OnnxScorer, consumer: str) -> None:
     # take over batches another (crashed) worker started but never finished
     try:
-        _next, claimed, *_ = await r.xautoclaim(queue.FLOW_STREAM, queue.FLOW_GROUP, consumer, IDLE_RECLAIM_MS,
-                                                start_id="0-0", count=10)
+        _next, claimed, *_ = await r.xautoclaim(
+            queue.FLOW_STREAM, queue.FLOW_GROUP, consumer, IDLE_RECLAIM_MS, start_id="0-0", count=10
+        )
         for msg_id, fields in claimed:
             if fields:
                 await handle(r, scorer, msg_id, fields)

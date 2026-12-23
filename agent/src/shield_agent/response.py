@@ -23,7 +23,9 @@ log = logging.getLogger("shield.response")
 
 
 class Responder:
-    def __init__(self, protected: set[str] | None = None, dry_run: bool = False, state_path: Path | None = None) -> None:
+    def __init__(
+        self, protected: set[str] | None = None, dry_run: bool = False, state_path: Path | None = None
+    ) -> None:
         self._protected = {self._norm(a) for a in (protected or set()) if self._norm(a)}
         self._dry_run = dry_run
         self._state_path = state_path

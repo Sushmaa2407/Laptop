@@ -42,8 +42,15 @@ class Counters:
 
 # ---------------------------------------------------------------- uplink (network thread)
 class Uplink(threading.Thread):
-    def __init__(self, client: ShieldClient, flows_q: queue.Queue, capture: RawCapture, counters: Counters,
-                 responder: Responder, stop: threading.Event) -> None:
+    def __init__(
+        self,
+        client: ShieldClient,
+        flows_q: queue.Queue,
+        capture: RawCapture,
+        counters: Counters,
+        responder: Responder,
+        stop: threading.Event,
+    ) -> None:
         super().__init__(name="uplink", daemon=True)
         self._client = client
         self._q = flows_q
@@ -120,7 +127,9 @@ class Uplink(threading.Thread):
             return
         for cmd in commands:
             state, message = self._responder.apply(cmd)
-            log.info("command %s %s %s -> %s (%s)", cmd.get("command_id"), cmd.get("type"), cmd.get("ip"), state, message)
+            log.info(
+                "command %s %s %s -> %s (%s)", cmd.get("command_id"), cmd.get("type"), cmd.get("ip"), state, message
+            )
             try:
                 self._client.ack_command(str(cmd["command_id"]), state, message)
             except (NetworkError, ApiError) as exc:
@@ -128,8 +137,14 @@ class Uplink(threading.Thread):
 
 
 # ---------------------------------------------------------------- main loop
-def run_sensor(config: AgentConfig, *, record_to: Path | None = None, seconds: float | None = None,
-               dry_run_block: bool = False, stop: threading.Event | None = None) -> None:
+def run_sensor(
+    config: AgentConfig,
+    *,
+    record_to: Path | None = None,
+    seconds: float | None = None,
+    dry_run_block: bool = False,
+    stop: threading.Event | None = None,
+) -> None:
     """Capture until stopped. With record_to, write flows to a JSONL file instead of contacting the server."""
     stop = stop or threading.Event()
     capture = RawCapture(config.interface)
@@ -148,8 +163,9 @@ def run_sensor(config: AgentConfig, *, record_to: Path | None = None, seconds: f
         log.info("recording flows to %s", record_to)
     else:
         client = ShieldClient(config.server_url, config.api_key, config.ca_cert)
-        responder = Responder(protected=local_addresses() | own.server_addresses, dry_run=dry_run_block,
-                              state_path=default_state_path())
+        responder = Responder(
+            protected=local_addresses() | own.server_addresses, dry_run=dry_run_block, state_path=default_state_path()
+        )
         uplink = Uplink(client, flows_q, capture, counters, responder, uplink_stop)
         uplink.start()
         log.info("sensor running, sending to %s", config.server_url)

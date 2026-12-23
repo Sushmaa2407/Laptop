@@ -5,9 +5,24 @@ from app.detection.rules import RuleHit, check_flow
 
 
 def flow(**kw):
-    base = dict(src_ip="10.0.0.66", dst_ip="10.0.0.9", src_port=40000, dst_port=22, protocol="tcp", start_ts=1.8e9,
-                duration_s=0.01, fwd_packets=1, bwd_packets=0, syn_count=1, rst_count=0, fin_count=0,
-                pkt_len_mean=44.0, iat_mean_s=0.0, uniq_dst_ports_60s=1, uniq_dst_ips_60s=1)
+    base = dict(
+        src_ip="10.0.0.66",
+        dst_ip="10.0.0.9",
+        src_port=40000,
+        dst_port=22,
+        protocol="tcp",
+        start_ts=1.8e9,
+        duration_s=0.01,
+        fwd_packets=1,
+        bwd_packets=0,
+        syn_count=1,
+        rst_count=0,
+        fin_count=0,
+        pkt_len_mean=44.0,
+        iat_mean_s=0.0,
+        uniq_dst_ports_60s=1,
+        uniq_dst_ips_60s=1,
+    )
     base.update(kw)
     return base
 
@@ -41,11 +56,25 @@ def test_severity_policy():
 
 
 def test_evidence_is_valid_and_flags_conflicts():
-    ev = build_evidence(alert_id=uuid.uuid4(), flow=flow(uniq_dst_ports_60s=30), hit=RuleHit("port_scan", False),
-                        score=0.2, threshold=0.5, model_version="iforest-v1", severity="medium")
+    ev = build_evidence(
+        alert_id=uuid.uuid4(),
+        flow=flow(uniq_dst_ports_60s=30),
+        hit=RuleHit("port_scan", False),
+        score=0.2,
+        threshold=0.5,
+        model_version="iforest-v1",
+        severity="medium",
+    )
     assert ev.conflicts == ["rule_hit_but_anomaly_normal"]
-    ev2 = build_evidence(alert_id=uuid.uuid4(), flow=flow(), hit=None, score=0.95, threshold=0.5,
-                         model_version="iforest-v1", severity="low")
+    ev2 = build_evidence(
+        alert_id=uuid.uuid4(),
+        flow=flow(),
+        hit=None,
+        score=0.95,
+        threshold=0.5,
+        model_version="iforest-v1",
+        severity="low",
+    )
     assert ev2.conflicts == ["anomalous_but_no_rule"] and ANOMALY_ONLY_MIN_SCORE <= 0.95
 
 
@@ -62,4 +91,11 @@ def test_brute_force_needs_many_login_connections():
 
 def test_web_browsing_is_not_brute_force():
     # many short connections to a web port are normal
-    assert check_flow(login_flow(dst_port=443) if False else flow(dst_port=443, fwd_packets=14, bwd_packets=16, duration_s=0.6), 0, 500) is None
+    assert (
+        check_flow(
+            login_flow(dst_port=443) if False else flow(dst_port=443, fwd_packets=14, bwd_packets=16, duration_s=0.6),
+            0,
+            500,
+        )
+        is None
+    )

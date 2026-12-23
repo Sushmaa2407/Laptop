@@ -48,8 +48,10 @@ class ExplanationOut(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     summary: Annotated[str, StringConstraints(strip_whitespace=True, min_length=20, max_length=700)]
-    reasons: Annotated[list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=240)]],
-                       Field(min_length=1, max_length=5)]
+    reasons: Annotated[
+        list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=240)]],
+        Field(min_length=1, max_length=5),
+    ]
     recommended_action: Action
 
 
@@ -61,22 +63,34 @@ def facts_for(evidence: dict) -> list[str]:
     out = []
     category = rule["list_name"] if rule["hit"] else None
     if category == "port_scan":
-        out.append(f"{src} touched {int(feats.get('uniq_dst_ports_60s', 0))} different ports on {dst} within 60 seconds")
+        out.append(
+            f"{src} touched {int(feats.get('uniq_dst_ports_60s', 0))} different ports on {dst} within 60 seconds"
+        )
     elif category == "host_sweep":
         out.append(f"{src} contacted {int(feats.get('uniq_dst_ips_60s', 0))} different machines within 60 seconds")
     elif category == "syn_flood":
-        out.append(f"{src} sent a burst of connection-start (SYN) packets to {dst} and the connections were never completed")
+        out.append(
+            f"{src} sent a burst of connection-start (SYN) packets to {dst} and the connections were never completed"
+        )
     elif category == "beaconing":
-        out.append(f"{src} contacted {dst} {int(feats.get('beacon_events', 0))} times at regular intervals of about {feats.get('beacon_period_s', 0):g} seconds")
+        out.append(
+            f"{src} contacted {dst} {int(feats.get('beacon_events', 0))} times at regular intervals of about {feats.get('beacon_period_s', 0):g} seconds"
+        )
         out.append(f"The timing regularity score is {evidence['temporal']['periodicity_score']:.2f} out of 1")
     elif category == "brute_force":
-        out.append(f"{src} made {int(feats.get('repeat_connections_60s', 0))} separate login connections to {dst} within 60 seconds")
+        out.append(
+            f"{src} made {int(feats.get('repeat_connections_60s', 0))} separate login connections to {dst} within 60 seconds"
+        )
     else:
         out.append("No fixed rule matched this traffic")
-    out.append(f"The anomaly model scored this traffic {anomaly['score']:.2f} out of 1; the alert line is {anomaly['threshold']:.2f}")
+    out.append(
+        f"The anomaly model scored this traffic {anomaly['score']:.2f} out of 1; the alert line is {anomaly['threshold']:.2f}"
+    )
     drift = evidence["temporal"]["baseline_drift"]
     if drift >= 0.1:
-        out.append(f"This machine's recent traffic differs from its own usual behaviour (drift score {drift:.2f} out of 1)")
+        out.append(
+            f"This machine's recent traffic differs from its own usual behaviour (drift score {drift:.2f} out of 1)"
+        )
     if anomaly["is_anomalous"]:
         out.append("The anomaly model considers this traffic unusual compared with normal activity")
     else:
@@ -122,8 +136,14 @@ def _check_grounded(text: str, evidence: dict) -> None:
     for ip in _IP.findall(text):
         if ip not in (flow["src_ip"], flow["dst_ip"]):
             raise ValueError(f"mentions an address that is not in the evidence: {ip}")
-    allowed = {60.0, 1.0, round(anomaly["score"], 2), round(anomaly["threshold"], 2),
-               float(round(anomaly["score"] * 100)), float(round(anomaly["threshold"] * 100))}
+    allowed = {
+        60.0,
+        1.0,
+        round(anomaly["score"], 2),
+        round(anomaly["threshold"], 2),
+        float(round(anomaly["score"] * 100)),
+        float(round(anomaly["threshold"] * 100)),
+    }
     for fact in facts_for(evidence):
         for n in _NUM.findall(_IP.sub("", fact)):
             allowed.add(float(n))
@@ -174,9 +194,14 @@ def template_explanation(evidence: dict) -> dict:
     elif category == "beaconing":
         n, period = int(feats.get("beacon_events", 0)), feats.get("beacon_period_s", 0)
         what = f"{src} contacted {dst} {n} times at regular intervals of about {period:g} seconds."
-        why = ("Software that checks in with a remote address on a fixed schedule can be malware waiting for orders; "
-               "legitimate update checks and monitoring tools behave the same way.")
-        reasons = [f"{n} contacts, about every {period:g} seconds", f"Timing regularity {evidence['temporal']['periodicity_score']:.2f} out of 1"]
+        why = (
+            "Software that checks in with a remote address on a fixed schedule can be malware waiting for orders; "
+            "legitimate update checks and monitoring tools behave the same way."
+        )
+        reasons = [
+            f"{n} contacts, about every {period:g} seconds",
+            f"Timing regularity {evidence['temporal']['periodicity_score']:.2f} out of 1",
+        ]
     elif category == "brute_force":
         n = int(feats.get("repeat_connections_60s", 0))
         what = f"{src} made {n} separate login connections to {dst} within one minute."
@@ -194,8 +219,12 @@ def template_explanation(evidence: dict) -> dict:
     if evidence["conflicts"]:
         reasons.append("The rule check and the anomaly model disagree, so the evidence is mixed")
 
-    sure = {"critical": "We are quite sure this is hostile.", "high": "We are fairly sure this is suspicious.",
-            "medium": "We are only moderately sure.", "low": "We are not very sure; this may be harmless."}[evidence["severity"]]
+    sure = {
+        "critical": "We are quite sure this is hostile.",
+        "high": "We are fairly sure this is suspicious.",
+        "medium": "We are only moderately sure.",
+        "low": "We are not very sure; this may be harmless.",
+    }[evidence["severity"]]
     action = {"critical": "block", "high": "block"}.get(evidence["severity"], "monitor")
     if evidence["conflicts"]:
         action = "monitor"
@@ -208,16 +237,19 @@ class LlmError(Exception):
 
 
 def ollama_chat(base_url: str, model: str, messages: list[dict], timeout: float = 90.0) -> str:
-    body = json.dumps({
-        "model": model,
-        "messages": messages,
-        "stream": False,
-        "format": JSON_SCHEMA,
-        "keep_alive": "30m",  # first load takes ~1 minute; keep the model in memory afterwards
-        "options": {"temperature": 0.2, "num_ctx": 2048, "num_predict": 320},
-    }).encode()
-    req = urllib.request.Request(base_url.rstrip("/") + "/api/chat", data=body, method="POST",
-                                 headers={"Content-Type": "application/json"})
+    body = json.dumps(
+        {
+            "model": model,
+            "messages": messages,
+            "stream": False,
+            "format": JSON_SCHEMA,
+            "keep_alive": "30m",  # first load takes ~1 minute; keep the model in memory afterwards
+            "options": {"temperature": 0.2, "num_ctx": 2048, "num_predict": 320},
+        }
+    ).encode()
+    req = urllib.request.Request(
+        base_url.rstrip("/") + "/api/chat", data=body, method="POST", headers={"Content-Type": "application/json"}
+    )
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - URL comes from our own config
             data = json.loads(resp.read())
@@ -229,8 +261,9 @@ def ollama_chat(base_url: str, model: str, messages: list[dict], timeout: float 
 def warm_up(base_url: str, model: str) -> None:
     """Load the model into memory so the first real alert is not slow."""
     body = json.dumps({"model": model, "keep_alive": "30m"}).encode()
-    req = urllib.request.Request(base_url.rstrip("/") + "/api/generate", data=body, method="POST",
-                                 headers={"Content-Type": "application/json"})
+    req = urllib.request.Request(
+        base_url.rstrip("/") + "/api/generate", data=body, method="POST", headers={"Content-Type": "application/json"}
+    )
     try:
         urllib.request.urlopen(req, timeout=180).read()  # noqa: S310
     except (urllib.error.URLError, TimeoutError, OSError) as exc:

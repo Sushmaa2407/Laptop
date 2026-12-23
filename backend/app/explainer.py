@@ -10,6 +10,7 @@ If the LLM is unreachable or answers badly, a deterministic template explanation
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 import signal
@@ -28,8 +29,10 @@ IDLE_RECLAIM_MS = 120_000
 
 
 def settings() -> tuple[str, str]:
-    return (os.environ.get("OLLAMA_URL", "http://host.docker.internal:11434"),
-            os.environ.get("OLLAMA_MODEL", "llama3.2:3b"))
+    return (
+        os.environ.get("OLLAMA_URL", "http://host.docker.internal:11434"),
+        os.environ.get("OLLAMA_MODEL", "llama3.2:3b"),
+    )
 
 
 async def explain_alert(tenant_id: uuid.UUID, alert_id: uuid.UUID) -> str:
@@ -66,7 +69,9 @@ async def explain_alert(tenant_id: uuid.UUID, alert_id: uuid.UUID) -> str:
 
 async def _step(r, consumer: str) -> None:
     try:
-        _n, claimed, *_ = await r.xautoclaim(queue.ALERT_STREAM, GROUP, consumer, IDLE_RECLAIM_MS, start_id="0-0", count=5)
+        _n, claimed, *_ = await r.xautoclaim(
+            queue.ALERT_STREAM, GROUP, consumer, IDLE_RECLAIM_MS, start_id="0-0", count=5
+        )
         for msg_id, fields in claimed:
             await _handle(r, msg_id, fields)
     except ResponseError as exc:
@@ -97,7 +102,9 @@ async def run(stop: asyncio.Event | None = None) -> None:
             await asyncio.to_thread(explain.warm_up, url, model)
             log.info("model %s is loaded and ready", model)
         except explain.LlmError as exc:
-            log.warning("could not warm up the model (%s); alerts will get template explanations until it is reachable", exc)
+            log.warning(
+                "could not warm up the model (%s); alerts will get template explanations until it is reachable", exc
+            )
 
     asyncio.create_task(warm())
     r = queue.get_redis()
@@ -112,10 +119,8 @@ async def run(stop: asyncio.Event | None = None) -> None:
             await _step(r, consumer)
         except ResponseError as exc:
             log.warning("redis stream problem (%s); recreating group", exc)
-            try:
+            with contextlib.suppress(ResponseError):
                 await r.xgroup_create(queue.ALERT_STREAM, GROUP, id="0", mkstream=True)
-            except ResponseError:
-                pass
         except (RedisError, OSError) as exc:  # timeouts, dropped connections, restarts: wait and retry
             log.warning("redis problem (%s); retrying", exc)
             await asyncio.sleep(2)

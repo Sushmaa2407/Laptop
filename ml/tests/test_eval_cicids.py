@@ -11,25 +11,72 @@ pytest.importorskip("sklearn")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import eval_cicids as ev  # noqa: E402
 
-COLS = ["Flow ID", " Source IP", " Source Port", " Destination IP", " Destination Port", " Protocol", " Timestamp",
-        " Flow Duration", " Total Fwd Packets", " Total Backward Packets", "Total Length of Fwd Packets",
-        " Total Length of Bwd Packets", " Packet Length Mean", " Packet Length Std", " Flow IAT Mean",
-        "FIN Flag Count", " SYN Flag Count", " RST Flag Count", " Label"]
+COLS = [
+    "Flow ID",
+    " Source IP",
+    " Source Port",
+    " Destination IP",
+    " Destination Port",
+    " Protocol",
+    " Timestamp",
+    " Flow Duration",
+    " Total Fwd Packets",
+    " Total Backward Packets",
+    "Total Length of Fwd Packets",
+    " Total Length of Bwd Packets",
+    " Packet Length Mean",
+    " Packet Length Std",
+    " Flow IAT Mean",
+    "FIN Flag Count",
+    " SYN Flag Count",
+    " RST Flag Count",
+    " Label",
+]
 
 
 def flows(rng, n, src, dst, dport, minute, label, kind):
     rows = []
     for i in range(n):
         if kind == "web":
-            fwd, bwd, dur, mean = int(rng.integers(4, 30)), int(rng.integers(4, 60)), rng.lognormal(12, 1.2), rng.uniform(250, 900)
+            fwd, bwd, dur, mean = (
+                int(rng.integers(4, 30)),
+                int(rng.integers(4, 60)),
+                rng.lognormal(12, 1.2),
+                rng.uniform(250, 900),
+            )
         elif kind == "scan":
             fwd, bwd, dur, mean = 1, int(rng.integers(0, 2)), rng.uniform(100, 2000), rng.uniform(40, 46)
         else:  # login attempt
-            fwd, bwd, dur, mean = int(rng.integers(10, 16)), int(rng.integers(12, 18)), rng.uniform(4e5, 9e5), rng.uniform(80, 110)
+            fwd, bwd, dur, mean = (
+                int(rng.integers(10, 16)),
+                int(rng.integers(12, 18)),
+                rng.uniform(4e5, 9e5),
+                rng.uniform(80, 110),
+            )
         port = int(dport if dport else rng.choice([80, 443, 8080, 53]))
-        rows.append([f"{src}-{dst}-{i}", src, int(rng.integers(1024, 65000)), dst, port + (i if kind == "scan" else 0), 6,
-                     f"7/7/2017 {minute}", dur, fwd, bwd, fwd * mean * 0.5, bwd * mean, mean, mean * 0.6, dur / max(fwd + bwd - 1, 1),
-                     int(kind != "scan"), 1, int(kind == "scan"), label])
+        rows.append(
+            [
+                f"{src}-{dst}-{i}",
+                src,
+                int(rng.integers(1024, 65000)),
+                dst,
+                port + (i if kind == "scan" else 0),
+                6,
+                f"7/7/2017 {minute}",
+                dur,
+                fwd,
+                bwd,
+                fwd * mean * 0.5,
+                bwd * mean,
+                mean,
+                mean * 0.6,
+                dur / max(fwd + bwd - 1, 1),
+                int(kind != "scan"),
+                1,
+                int(kind == "scan"),
+                label,
+            ]
+        )
     return rows
 
 
@@ -40,7 +87,9 @@ def data_dir(tmp_path):
     for h in range(3):
         for m in range(0, 60, 5):
             for s in range(6):
-                monday += flows(rng, 12, f"192.168.10.{10 + s}", f"10.1.1.{s + 1}", 0, f"{8 + h}:{m:02d}", "BENIGN", "web")
+                monday += flows(
+                    rng, 12, f"192.168.10.{10 + s}", f"10.1.1.{s + 1}", 0, f"{8 + h}:{m:02d}", "BENIGN", "web"
+                )
     for h in range(3):  # normal clients of the server that is attacked on Friday
         for m in range(0, 60, 5):
             monday += flows(rng, 12, f"192.168.10.{20 + h}", "192.168.10.50", 0, f"{8 + h}:{m:02d}", "BENIGN", "web")

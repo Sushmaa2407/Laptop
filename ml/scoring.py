@@ -1,7 +1,7 @@
 """Load the trained model and score flows. Used by the backend worker.
 
-    scorer = OnnxScorer("ml/models/shield_iforest.onnx", "ml/models/shield_iforest.json")
-    scores = scorer.score_records([flow_record_dict, ...])   # list of floats in 0..1, higher = more anomalous
+scorer = OnnxScorer("ml/models/shield_iforest.onnx", "ml/models/shield_iforest.json")
+scores = scorer.score_records([flow_record_dict, ...])   # list of floats in 0..1, higher = more anomalous
 """
 
 from __future__ import annotations

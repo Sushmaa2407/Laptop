@@ -7,8 +7,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import CurrentUser, get_current_user, get_session
-from app.detection.evidence import offender_ip
 from app.api.schemas_alerts import AlertOut, CommandOut, DecisionBody, StatsOut
+from app.detection.evidence import offender_ip
 from app.repositories import alerts as alerts_repo
 from app.repositories import auth as auth_repo
 from app.repositories import commands as commands_repo
@@ -53,13 +53,19 @@ async def decide_alert(
     src_ip = offender_ip(alert.evidence)
     if body.action == "block":
         commands_repo.add_command(
-            session, current.tenant_id, agent_id=alert.agent_id, alert_id=alert.id,
-            type="block_ip", ip=src_ip, ttl_minutes=body.ttl_minutes,
+            session,
+            current.tenant_id,
+            agent_id=alert.agent_id,
+            alert_id=alert.id,
+            type="block_ip",
+            ip=src_ip,
+            ttl_minutes=body.ttl_minutes,
         )
     elif body.action == "allow":
         await alerts_repo.allow_ip(session, current.tenant_id, src_ip, note=f"allowed from alert {alert.id}")
-    await alerts_repo.decide(session, current.tenant_id, alert, status=_STATUS_FOR_ACTION[body.action],
-                             user_id=current.user_id)
+    await alerts_repo.decide(
+        session, current.tenant_id, alert, status=_STATUS_FOR_ACTION[body.action], user_id=current.user_id
+    )
     auth_repo.audit(session, current.tenant_id, str(current.user_id), f"alert.{body.action}", str(alert.id))
     await session.commit()
     await session.refresh(alert)
@@ -79,8 +85,19 @@ async def alert_commands(
     if await alerts_repo.get_alert(session, current.tenant_id, alert_id) is None:
         raise HTTPException(status_code=404, detail="Alert not found")
     rows = await commands_repo.list_for_alert(session, current.tenant_id, alert_id)
-    return [CommandOut(id=r.id, type=r.type, ip=str(r.ip).split("/")[0], ttl_minutes=r.ttl_minutes, state=r.state,
-                       result=r.result, created_at=r.created_at, acked_at=r.acked_at) for r in rows]
+    return [
+        CommandOut(
+            id=r.id,
+            type=r.type,
+            ip=str(r.ip).split("/")[0],
+            ttl_minutes=r.ttl_minutes,
+            state=r.state,
+            result=r.result,
+            created_at=r.created_at,
+            acked_at=r.acked_at,
+        )
+        for r in rows
+    ]
 
 
 @router.post("/alerts/{alert_id}/unblock", response_model=AlertOut)
@@ -94,8 +111,13 @@ async def unblock_alert(
     if alert.status != "blocked":
         raise HTTPException(status_code=409, detail="Alert is not blocked")
     commands_repo.add_command(
-        session, current.tenant_id, agent_id=alert.agent_id, alert_id=alert.id,
-        type="unblock_ip", ip=offender_ip(alert.evidence), ttl_minutes=None,
+        session,
+        current.tenant_id,
+        agent_id=alert.agent_id,
+        alert_id=alert.id,
+        type="unblock_ip",
+        ip=offender_ip(alert.evidence),
+        ttl_minutes=None,
     )
     await alerts_repo.decide(session, current.tenant_id, alert, status="dismissed", user_id=current.user_id)
     auth_repo.audit(session, current.tenant_id, str(current.user_id), "alert.unblock", str(alert.id))
